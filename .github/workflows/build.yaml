@@ -1,0 +1,67 @@
+name: Build libmpv (default + minterpolate)
+
+on:
+  push:
+    branches: [libmpv-cloud]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build arm64 libmpv with minterpolate
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: libmpv-cloud
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Symlink SDK
+        working-directory: ./buildscripts
+        run: |
+          mkdir -p sdk
+          ln -s "$ANDROID_HOME" ./sdk/android-sdk-linux
+      - name: Verify minterpolate flag
+        working-directory: ./buildscripts
+        run: grep -n "enable-filter=minterpolate" flavors/default.sh
+      - name: Bundle default (all ABI)
+        working-directory: ./buildscripts
+        run: |
+          chmod +x bundle_default.sh
+          ./bundle_default.sh
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-minterpolate
+          path: |
+            ./buildscripts/artifacts/default/*.jar
+            ./buildscripts/*.jar
+            ./buildscripts/*.zip
+          if-no-files-found: error
+      - name: Push artifacts to branch
+        shell: bash
+        run: |
+          set -e
+          mkdir -p _collect
+          cp -f ./buildscripts/*.jar ./_collect/ 2>/dev/null || true
+          cp -f ./buildscripts/*.zip ./_collect/ 2>/dev/null || true
+          if [ -d ./buildscripts/artifacts ]; then cp -rf ./buildscripts/artifacts ./_collect/ 2>/dev/null || true; fi
+          echo "=== collected artifacts ==="
+          find ./_collect -type f -printf '%p %s bytes\n' | head -60
+          git checkout -q --orphan libmpv-artifacts
+          git rm -rfq --cached . || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name _collect -exec rm -rf {} +
+          cp -rf ./_collect/. . 2>/dev/null || true
+          rm -rf ./_collect
+          git add -A
+          git -c user.name=cloud-bot -c user.email=cloud-bot@users.noreply.github.com commit -qm "cloud build artifacts: libmpv + minterpolate" || true
+          git push -f origin HEAD:libmpv-artifacts
+          echo "=== artifacts branch pushed ==="
